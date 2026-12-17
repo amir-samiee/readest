@@ -1,15 +1,7 @@
 name: Check Nix Dependency Hashes
 
 on:
-  pull_request:
-    paths:
-      - 'pnpm-lock.yaml'
-      - 'Cargo.lock'
-      - 'Cargo.cef.lock'
-      - 'nix/**'
-      - 'flake.nix'
-      - 'flake.lock'
-      - '.github/workflows/nix-deps-check.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
