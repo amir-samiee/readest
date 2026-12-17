@@ -3,28 +3,28 @@ name: Build Readest (Personal)
 on:
   workflow_dispatch:
     inputs:
-      - android-arm64:
+      android-arm64:
         type: boolean
         default: true
-      - android-armv7:
+      android-armv7:
         type: boolean
         default: false
-      - android-legacy:
+      android-legacy:
         type: boolean
         default: false
-      - linux-x86_64:
+      linux-x86_64:
         type: boolean
         default: false
-      - linux-aarch64:
+      linux-aarch64:
         type: boolean
         default: false
-      - macos-aarch64:
+      macos-aarch64:
         type: boolean
         default: false
-      - windows-x86_64:
+      windows-x86_64:
         type: boolean
         default: true
-      - windows-aarch64:
+      windows-aarch64:
         type: boolean
         default: false
 
@@ -46,64 +46,40 @@ jobs:
         id: get-version
         run: echo "version=$(node -p "require('./apps/readest-app/package.json').version")" >> $GITHUB_OUTPUT
 
+  select-targets:
+    runs-on: ubuntu-latest
+    outputs:
+      configs: ${{ steps.select.outputs.configs }}
+    steps:
+      - id: select
+        env:
+          INPUTS: ${{ toJSON(inputs) }}
+        run: |
+          node -e '  
+            const inputs = JSON.parse(process.env.INPUTS);  
+            const all = [  
+              { os: "ubuntu-latest",   release: "android", arch: "arm64",  rust_target: "aarch64-linux-android",                   android_args: "-t aarch64",              flag: "android-arm64" },  
+              { os: "ubuntu-latest",   release: "android", arch: "armv7",  rust_target: "armv7-linux-androideabi",                 android_args: "-t armv7",                flag: "android-armv7" },  
+              { os: "ubuntu-latest",   release: "android", arch: "legacy", rust_target: "i686-linux-android,x86_64-linux-android", android_args: "-t i686 -t x86_64",       flag: "android-legacy" },  
+              { os: "ubuntu-22.04",    release: "linux",   arch: "x86_64", rust_target: "x86_64-unknown-linux-gnu",                                                         flag: "linux-x86_64" },  
+              { os: "ubuntu-22.04-arm",release: "linux",   arch: "aarch64",rust_target: "aarch64-unknown-linux-gnu",                                                        flag: "linux-aarch64" },  
+              { os: "macos-latest",    release: "macos",   arch: "aarch64",rust_target: "x86_64-apple-darwin,aarch64-apple-darwin", args: "--target universal-apple-darwin --config src-tauri/tauri.macos-nonestore.conf.json", flag: "macos-aarch64" },  
+              { os: "windows-latest",  release: "windows", arch: "x86_64", rust_target: "x86_64-pc-windows-msvc",                   args: "--target x86_64-pc-windows-msvc --bundles nsis", flag: "windows-x86_64" },  
+              { os: "windows-latest",  release: "windows", arch: "aarch64",rust_target: "aarch64-pc-windows-msvc",                  args: "--target aarch64-pc-windows-msvc --bundles nsis", flag: "windows-aarch64" },  
+            ];  
+            const selected = all.filter(c => inputs[c.flag]);  
+            console.log("configs=" + JSON.stringify(selected) + " >> $GITHUB_OUTPUT");  
+            require("fs").appendFileSync(process.env.GITHUB_OUTPUT, "configs=" + JSON.stringify(selected) + "\n");  
+          '
+
   build-tauri:
-    needs: get-version
-    permissions:
-      contents: write
-      # Required by actions/attest-build-provenance: id-token mints the Sigstore
-      # OIDC identity, attestations writes the provenance to the repo's store.
-      id-token: write
-      attestations: write
+    needs: [get-version, select-targets]
+    if: ${{ needs.select-targets.outputs.configs != '[]' }}
     strategy:
       fail-fast: false
       matrix:
-        config:
-          # One APK per ABI group; `arch` names the APK and its updater key
-          # (android-<arch>, see src/helpers/updater.ts::getAndroidPlatformKey).
-          - os: ubuntu-latest
-            release: android
-            arch: arm64
-            rust_target: aarch64-linux-android
-            android_args: "-t aarch64"
-          - os: ubuntu-latest
-            release: android
-            arch: armv7
-            rust_target: armv7-linux-androideabi
-            android_args: "-t armv7"
-          - os: ubuntu-latest
-            release: android
-            arch: legacy
-            rust_target: i686-linux-android,x86_64-linux-android
-            android_args: "-t i686 -t x86_64"
-          - os: ubuntu-22.04
-            release: linux
-            arch: x86_64
-            rust_target: x86_64-unknown-linux-gnu
-          - os: ubuntu-22.04-arm
-            release: linux
-            arch: aarch64
-            rust_target: aarch64-unknown-linux-gnu
-          - os: macos-latest
-            release: macos
-            arch: aarch64
-            rust_target: x86_64-apple-darwin,aarch64-apple-darwin
-            # --config layers the iCloud overlay (Developer ID provisioning
-            # profile + entitlements) onto the direct-distribution build; see
-            # src-tauri/tauri.macos-nonestore.conf.json.
-            args: "--target universal-apple-darwin --config src-tauri/tauri.macos-nonestore.conf.json"
-          - os: windows-latest
-            release: windows
-            arch: x86_64
-            rust_target: x86_64-pc-windows-msvc
-            args: "--target x86_64-pc-windows-msvc --bundles nsis"
-          - os: windows-latest
-            release: windows
-            arch: aarch64
-            rust_target: aarch64-pc-windows-msvc
-            args: "--target aarch64-pc-windows-msvc --bundles nsis"
-
+        config: ${{ fromJSON(needs.select-targets.outputs.configs) }}
     runs-on: ${{ matrix.config.os }}
-    if: ${{ inputs[format('{0}-{1}', matrix.config.release, matrix.config.arch)] }}
     # An Android build is capped at 90 below; the job backstop leaves room for
     # setup and signing on top of that.
     timeout-minutes: ${{ matrix.config.release == 'android' && 110 || 90 }}
